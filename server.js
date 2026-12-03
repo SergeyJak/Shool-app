@@ -148,10 +148,6 @@ function trackHttp(handler) {
     }).catch(next);
   };
 }
-const routes = Object.fromEntries(["get", "post", "put", "patch", "delete"].map(method => [method,
-  (path, ...handlers) => app[method](path, ...handlers.map(handler =>
-    handler.constructor.name === "AsyncFunction" ? trackHttp(handler) : handler))
-]));
 const teacherFollowByLesson = new Map();
 const teacherPageByLesson = new Map();
 const rtcCallsByLesson = new Map();
@@ -709,13 +705,15 @@ async function lessonForUser(user, lessonId) {
 
 async function requireLessonAccess(req, res, next) {
   try {
-    const lessonId = normalizeLessonId(req.query.lesson);
-    if (!lessonId) return res.status(400).json({ error: "LESSON_REQUIRED" });
-    const lesson = await lessonForUser(req.user, lessonId);
-    if (!lesson) return res.status(403).json({ error: "LESSON_FORBIDDEN" });
-    req.lessonId = lessonId;
-    req.lesson = lesson;
-    next();
+    await databaseIdle.run(async () => {
+      const lessonId = normalizeLessonId(req.query.lesson);
+      if (!lessonId) return res.status(400).json({ error: "LESSON_REQUIRED" });
+      const lesson = await lessonForUser(req.user, lessonId);
+      if (!lesson) return res.status(403).json({ error: "LESSON_FORBIDDEN" });
+      req.lessonId = lessonId;
+      req.lesson = lesson;
+      if (!res.destroyed && !req.aborted) next();
+    });
   } catch (error) {
     next(error);
   }
@@ -757,7 +755,7 @@ function followControllerKey(socket) {
 
 app.use(trackHttp(attachUser));
 
-routes.post("/api/auth/register", async (req, res, next) => {
+app.post("/api/auth/register", trackHttp(async (req, res, next) => {
   try {
     const credentials = validateRegistrationCredentials(req.body || {});
     if (!credentials.ok) return res.status(400).json({ error: credentials.error });
@@ -800,9 +798,9 @@ routes.post("/api/auth/register", async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.get("/api/auth/registration", async (req, res, next) => {
+app.get("/api/auth/registration", trackHttp(async (req, res, next) => {
   try {
     const user = await registrationUserFromRequest(req);
     if (!user) return res.status(401).json({ error: "REGISTRATION_REQUIRED" });
@@ -811,9 +809,9 @@ routes.get("/api/auth/registration", async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/auth/register/profile", async (req, res, next) => {
+app.post("/api/auth/register/profile", trackHttp(async (req, res, next) => {
   try {
     const user = await registrationUserFromRequest(req);
     if (!user) return res.status(401).json({ error: "REGISTRATION_REQUIRED" });
@@ -849,9 +847,9 @@ routes.post("/api/auth/register/profile", async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/auth/login", async (req, res, next) => {
+app.post("/api/auth/login", trackHttp(async (req, res, next) => {
   try {
     const username = normalizeUsername(req.body?.username);
     const password = String(req.body?.password || "");
@@ -906,9 +904,9 @@ routes.post("/api/auth/login", async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/auth/logout", async (req, res, next) => {
+app.post("/api/auth/logout", trackHttp(async (req, res, next) => {
   try {
     const cookies = parseCookies(req.headers.cookie);
     const session = parseSessionToken(cookies[SESSION_COOKIE], AUTH_SECRET);
@@ -939,9 +937,9 @@ routes.post("/api/auth/logout", async (req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true });
   } catch (error) { next(error); }
-});
+}));
 
-routes.get("/api/auth/me", requireAuth, (req, res) => {
+app.get("/api/auth/me", requireAuth, (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json({
     user: {
@@ -954,7 +952,7 @@ routes.get("/api/auth/me", requireAuth, (req, res) => {
   });
 });
 
-routes.get("/api/lessons", requireAuth, async (req, res, next) => {
+app.get("/api/lessons", requireAuth, trackHttp(async (req, res, next) => {
   try {
     const archived = req.user.role === "teacher" && req.query.archive === "1";
     const query = { active: archived ? false : true, _id: { $ne: "default" }, type: { $ne: "connection" } };
@@ -998,9 +996,9 @@ routes.get("/api/lessons", requireAuth, async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/teacher/lessons", requireApiRole("teacher"), async (req, res, next) => {
+app.post("/api/teacher/lessons", requireApiRole("teacher"), trackHttp(async (req, res, next) => {
   try {
     if (req.user.guest) return res.status(403).json({ error: "FORBIDDEN" });
     const title = String(req.body?.title || "").trim();
@@ -1038,9 +1036,9 @@ routes.post("/api/teacher/lessons", requireApiRole("teacher"), async (req, res, 
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/teacher/lessons/:id/invite/rotate", requireApiRole("teacher"), async (req, res, next) => {
+app.post("/api/teacher/lessons/:id/invite/rotate", requireApiRole("teacher"), trackHttp(async (req, res, next) => {
   try {
     const id = normalizeLessonId(req.params.id);
     if (!id) return res.status(400).json({ error: "INVALID_LESSON" });
@@ -1054,9 +1052,9 @@ routes.post("/api/teacher/lessons/:id/invite/rotate", requireApiRole("teacher"),
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/teacher/lessons/:id/archive", requireApiRole("teacher"), async (req, res, next) => {
+app.post("/api/teacher/lessons/:id/archive", requireApiRole("teacher"), trackHttp(async (req, res, next) => {
   try {
     const id = normalizeLessonId(req.params.id);
     if (!id || id === "default") return res.status(400).json({ error: "INVALID_LESSON" });
@@ -1084,9 +1082,9 @@ routes.post("/api/teacher/lessons/:id/archive", requireApiRole("teacher"), async
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.delete("/api/teacher/lessons/:id", requireApiRole("teacher"), async (req, res, next) => {
+app.delete("/api/teacher/lessons/:id", requireApiRole("teacher"), trackHttp(async (req, res, next) => {
   try {
     const id = normalizeLessonId(req.params.id);
     if (!id || id === "default") return res.status(400).json({ error: "INVALID_LESSON" });
@@ -1110,9 +1108,9 @@ routes.delete("/api/teacher/lessons/:id", requireApiRole("teacher"), async (req,
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.get("/api/materials", requireApiRole("teacher"), async (req, res, next) => {
+app.get("/api/materials", requireApiRole("teacher"), trackHttp(async (req, res, next) => {
   try {
     if (req.user.guest) return res.status(403).json({ error: "FORBIDDEN" });
     const rows = await materials.find({ ownerId: req.user._id }).sort({ createdAt: -1 }).toArray();
@@ -1130,9 +1128,9 @@ routes.get("/api/materials", requireApiRole("teacher"), async (req, res, next) =
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/materials", requireApiRole("teacher"), upload.single("pdf"), async (req, res, next) => {
+app.post("/api/materials", requireApiRole("teacher"), upload.single("pdf"), trackHttp(async (req, res, next) => {
   try {
     if (req.user.guest) return res.status(403).json({ error: "FORBIDDEN" });
     if (!req.file) return res.status(400).json({ error: "PDF_REQUIRED" });
@@ -1185,9 +1183,9 @@ routes.post("/api/materials", requireApiRole("teacher"), upload.single("pdf"), a
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.delete("/api/materials/:id", requireApiRole("teacher"), async (req, res, next) => {
+app.delete("/api/materials/:id", requireApiRole("teacher"), trackHttp(async (req, res, next) => {
   try {
     if (req.user.guest) return res.status(403).json({ error: "FORBIDDEN" });
     const id = String(req.params.id || "");
@@ -1207,9 +1205,9 @@ routes.delete("/api/materials/:id", requireApiRole("teacher"), async (req, res, 
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.patch("/api/teacher/lessons/:id/material", requireApiRole("teacher"), async (req, res, next) => {
+app.patch("/api/teacher/lessons/:id/material", requireApiRole("teacher"), trackHttp(async (req, res, next) => {
   try {
     if (req.user.guest) return res.status(403).json({ error: "FORBIDDEN" });
     const lessonId = normalizeLessonId(req.params.id);
@@ -1254,9 +1252,9 @@ routes.patch("/api/teacher/lessons/:id/material", requireApiRole("teacher"), asy
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.get("/api/teacher/lessons/:id/submissions", requireApiRole("teacher"), async (req, res, next) => {
+app.get("/api/teacher/lessons/:id/submissions", requireApiRole("teacher"), trackHttp(async (req, res, next) => {
   try {
     const lessonId = normalizeLessonId(req.params.id);
     if (!lessonId) return res.status(400).json({ error: "INVALID_LESSON" });
@@ -1278,9 +1276,9 @@ routes.get("/api/teacher/lessons/:id/submissions", requireApiRole("teacher"), as
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/homework/submit", requireApiRole("student"), requireLessonAccess, async (req, res, next) => {
+app.post("/api/homework/submit", requireApiRole("student"), requireLessonAccess, trackHttp(async (req, res, next) => {
   try {
     if (req.lesson.type !== "homework") return res.status(400).json({ error: "NOT_HOMEWORK" });
     const now = new Date();
@@ -1305,9 +1303,9 @@ routes.post("/api/homework/submit", requireApiRole("student"), requireLessonAcce
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.get("/api/join/:token", async (req, res, next) => {
+app.get("/api/join/:token", trackHttp(async (req, res, next) => {
   try {
     const token = normalizeInviteToken(req.params.token);
     if (!token) return res.status(404).json({ error: "INVITE_NOT_FOUND" });
@@ -1324,9 +1322,9 @@ routes.get("/api/join/:token", async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/join/:token", async (req, res, next) => {
+app.post("/api/join/:token", trackHttp(async (req, res, next) => {
   try {
     const token = normalizeInviteToken(req.params.token);
     const name = String(req.body?.name || "").trim().slice(0, 80);
@@ -1370,11 +1368,11 @@ routes.post("/api/join/:token", async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
+}));
 
 
 
-routes.get("/api/connections", requireApiRole("admin"), async (req, res, next) => {
+app.get("/api/connections", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const rows = await lessons.find({
       type: "connection",
@@ -1397,9 +1395,9 @@ routes.get("/api/connections", requireApiRole("admin"), async (req, res, next) =
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/connections", requireApiRole("admin"), async (req, res, next) => {
+app.post("/api/connections", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     if (req.user.guest) return res.status(403).json({ error: "FORBIDDEN" });
     const title = String(req.body?.title || "").trim();
@@ -1436,9 +1434,9 @@ routes.post("/api/connections", requireApiRole("admin"), async (req, res, next) 
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.get("/api/connections/:id", requireApiRole("student"), requireLessonAccess, async (req, res) => {
+app.get("/api/connections/:id", requireApiRole("student"), requireLessonAccess, trackHttp(async (req, res) => {
   if (req.lesson.type !== "connection") {
     return res.status(404).json({ error: "CONNECTION_NOT_FOUND" });
   }
@@ -1452,9 +1450,9 @@ routes.get("/api/connections/:id", requireApiRole("student"), requireLessonAcces
       lastParticipantAt: req.lesson.lastParticipantAt || null,
     },
   });
-});
+}));
 
-routes.post("/api/connections/:id/archive", requireApiRole("admin"), async (req, res, next) => {
+app.post("/api/connections/:id/archive", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const id = normalizeLessonId(req.params.id);
     if (!id) return res.status(400).json({ error: "INVALID_CONNECTION" });
@@ -1474,9 +1472,9 @@ routes.post("/api/connections/:id/archive", requireApiRole("admin"), async (req,
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.get("/api/admin/registrations", requireApiRole("admin"), async (_req, res, next) => {
+app.get("/api/admin/registrations", requireApiRole("admin"), trackHttp(async (_req, res, next) => {
   try {
     const rows = await users.find({
       role: "teacher",
@@ -1499,9 +1497,9 @@ routes.get("/api/admin/registrations", requireApiRole("admin"), async (_req, res
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/admin/registrations/:id/approve", requireApiRole("admin"), async (req, res, next) => {
+app.post("/api/admin/registrations/:id/approve", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const id = normalizeManagedUsername(req.params.id);
     if (!id) return res.status(400).json({ error: "INVALID_USER" });
@@ -1525,9 +1523,9 @@ routes.post("/api/admin/registrations/:id/approve", requireApiRole("admin"), asy
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/admin/registrations/:id/reject", requireApiRole("admin"), async (req, res, next) => {
+app.post("/api/admin/registrations/:id/reject", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const id = normalizeManagedUsername(req.params.id);
     if (!id) return res.status(400).json({ error: "INVALID_USER" });
@@ -1551,10 +1549,10 @@ routes.post("/api/admin/registrations/:id/reject", requireApiRole("admin"), asyn
   } catch (error) {
     next(error);
   }
-});
+}));
 
 
-routes.get("/api/teacher/payment-history", requireApiRole("teacher"), async (req, res, next) => {
+app.get("/api/teacher/payment-history", requireApiRole("teacher"), trackHttp(async (req, res, next) => {
   try {
     const accounts = await paymentAccounts.find({ teacherId: req.user._id, active: { $ne: false } }).sort({ subject: 1 }).toArray();
     const accountIds = accounts.map((account) => account._id);
@@ -1581,9 +1579,9 @@ routes.get("/api/teacher/payment-history", requireApiRole("teacher"), async (req
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.get("/api/admin/payments", requireApiRole("admin"), async (_req, res, next) => {
+app.get("/api/admin/payments", requireApiRole("admin"), trackHttp(async (_req, res, next) => {
   try {
     const [accounts, entries, teachers] = await Promise.all([
       paymentAccounts.find({}).sort({ active: -1, subject: 1 }).toArray(),
@@ -1634,10 +1632,10 @@ routes.get("/api/admin/payments", requireApiRole("admin"), async (_req, res, nex
   } catch (error) {
     next(error);
   }
-});
+}));
 
 // Financial migration: explicit admin-only snapshot, never overwrites an existing ledger.
-routes.get("/api/admin/payments/backup", requireApiRole("admin"), async (_req, res, next) => {
+app.get("/api/admin/payments/backup", requireApiRole("admin"), trackHttp(async (_req, res, next) => {
   try {
     const [accounts, entries] = await Promise.all([
       paymentAccounts.find({}).toArray(), paymentEntries.find({}).toArray(),
@@ -1657,9 +1655,9 @@ routes.get("/api/admin/payments/backup", requireApiRole("admin"), async (_req, r
       })),
     });
   } catch (error) { next(error); }
-});
+}));
 
-routes.post("/api/admin/payments/import", requireApiRole("admin"), async (req, res, next) => {
+app.post("/api/admin/payments/import", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const data = req.body;
     if (data?.format !== "school-payments-v1" ||
@@ -1730,9 +1728,9 @@ routes.post("/api/admin/payments/import", requireApiRole("admin"), async (req, r
     const imported = await paymentLedger.importBackup({ accounts: normalizedAccounts, entries: normalizedEntries });
     res.json(imported);
   } catch (error) { next(error); }
-});
+}));
 
-routes.post("/api/admin/payments/deposits", requireApiRole("admin"), async (req, res, next) => {
+app.post("/api/admin/payments/deposits", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const amount = normalizePaymentAmount(req.body?.amount);
     const date = normalizePaymentDate(req.body?.date);
@@ -1743,15 +1741,15 @@ routes.post("/api/admin/payments/deposits", requireApiRole("admin"), async (req,
     const row = await paymentLedger.addDeposit({ amount, date, note, createdBy: req.user._id, idempotencyKey });
     res.status(201).json({ payment: { id: row._id, amount, date, note } });
   } catch (error) { next(error); }
-});
+}));
 
-routes.delete("/api/admin/payments/deposits/:id", requireApiRole("admin"), async (req, res, next) => {
+app.delete("/api/admin/payments/deposits/:id", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     res.json(await paymentLedger.deleteDeposit(String(req.params.id || "").trim()));
   } catch (error) { next(error); }
-});
+}));
 
-routes.post("/api/admin/payments/accounts", requireApiRole("admin"), async (req, res, next) => {
+app.post("/api/admin/payments/accounts", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const teacherId = normalizeManagedUsername(req.body?.teacherId);
     const normalizedSubject = normalizePaymentSubject(req.body?.subject);
@@ -1760,9 +1758,9 @@ routes.post("/api/admin/payments/accounts", requireApiRole("admin"), async (req,
     const row = await paymentLedger.addAccount({ teacherId, ...normalizedSubject, lessonPrice });
     res.status(201).json({ account: publicPaymentAccount(row) });
   } catch (error) { next(error); }
-});
+}));
 
-routes.patch("/api/admin/payments/accounts/:id", requireApiRole("admin"), async (req, res, next) => {
+app.patch("/api/admin/payments/accounts/:id", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const id = String(req.params.id || "").trim();
     const changes = {};
@@ -1780,15 +1778,15 @@ routes.patch("/api/admin/payments/accounts/:id", requireApiRole("admin"), async 
     const updated = await paymentLedger.updateAccount(id, changes);
     res.json({ account: publicPaymentAccount(updated) });
   } catch (error) { next(error); }
-});
+}));
 
-routes.delete("/api/admin/payments/allocations/:id", requireApiRole("admin"), async (req, res, next) => {
+app.delete("/api/admin/payments/allocations/:id", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     res.json(await paymentLedger.deleteAllocation(String(req.params.id || "").trim()));
   } catch (error) { next(error); }
-});
+}));
 
-routes.post("/api/admin/payments/allocations", requireApiRole("admin"), async (req, res, next) => {
+app.post("/api/admin/payments/allocations", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const accountId = String(req.body?.accountId || "").trim();
     const amount = normalizePaymentAmount(req.body?.amount);
@@ -1800,9 +1798,9 @@ routes.post("/api/admin/payments/allocations", requireApiRole("admin"), async (r
     const row = await paymentLedger.addAllocation({ accountId, amount, date, note, createdBy: req.user._id, idempotencyKey });
     res.status(201).json({ allocation: { id: row._id, accountId, amount, date, note } });
   } catch (error) { next(error); }
-});
+}));
 
-routes.post("/api/admin/payments/accounts/:id/lessons", requireApiRole("admin"), async (req, res, next) => {
+app.post("/api/admin/payments/accounts/:id/lessons", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const accountId = String(req.params.id || "").trim();
     const date = normalizePaymentDate(req.body?.date);
@@ -1810,18 +1808,18 @@ routes.post("/api/admin/payments/accounts/:id/lessons", requireApiRole("admin"),
     const row = await paymentLedger.addLesson({ accountId, date, createdBy: req.user._id });
     res.status(201).json({ lesson: { id: row._id, accountId, date, amount: row.amount } });
   } catch (error) { next(error); }
-});
+}));
 
-routes.delete("/api/admin/payments/accounts/:id/lessons/:date", requireApiRole("admin"), async (req, res, next) => {
+app.delete("/api/admin/payments/accounts/:id/lessons/:date", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const accountId = String(req.params.id || "").trim();
     const date = normalizePaymentDate(req.params.date);
     if (!date) return res.status(400).json({ error: "INVALID_LESSON_DATE" });
     res.json(await paymentLedger.deleteLesson({ accountId, date }));
   } catch (error) { next(error); }
-});
+}));
 
-routes.get("/api/admin/users", requireApiRole("admin"), async (_req, res, next) => {
+app.get("/api/admin/users", requireApiRole("admin"), trackHttp(async (_req, res, next) => {
   try {
     const rows = await users.find({
       role: { $in: ["teacher", "student"] },
@@ -1832,9 +1830,9 @@ routes.get("/api/admin/users", requireApiRole("admin"), async (_req, res, next) 
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.get("/api/admin/users/:id/diagnostic-export", requireApiRole("admin"), async (req, res, next) => {
+app.get("/api/admin/users/:id/diagnostic-export", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const id = normalizeManagedUsername(req.params.id);
     if (!id) return res.status(400).json({ error: "INVALID_USER" });
@@ -1862,9 +1860,9 @@ routes.get("/api/admin/users/:id/diagnostic-export", requireApiRole("admin"), as
       })),
     });
   } catch (error) { next(error); }
-});
+}));
 
-routes.post("/api/admin/users", requireApiRole("admin"), async (req, res, next) => {
+app.post("/api/admin/users", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const username = normalizeManagedUsername(req.body?.username);
     const displayName = String(req.body?.displayName || "").trim();
@@ -1897,9 +1895,9 @@ routes.post("/api/admin/users", requireApiRole("admin"), async (req, res, next) 
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.patch("/api/admin/users/:id", requireApiRole("admin"), async (req, res, next) => {
+app.patch("/api/admin/users/:id", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const id = normalizeManagedUsername(req.params.id);
     if (!id) return res.status(400).json({ error: "INVALID_USER" });
@@ -1943,9 +1941,9 @@ routes.patch("/api/admin/users/:id", requireApiRole("admin"), async (req, res, n
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.get("/api/admin/lessons", requireApiRole("admin"), async (_req, res, next) => {
+app.get("/api/admin/lessons", requireApiRole("admin"), trackHttp(async (_req, res, next) => {
   try {
     const rows = await lessons.find({}).sort({ active: -1, title: 1 }).toArray();
     res.setHeader("Cache-Control", "no-store");
@@ -1961,9 +1959,9 @@ routes.get("/api/admin/lessons", requireApiRole("admin"), async (_req, res, next
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/admin/lessons", requireApiRole("admin"), async (req, res, next) => {
+app.post("/api/admin/lessons", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const id = `lesson_${crypto.randomUUID()}`;
     const title = String(req.body?.title || "").trim();
@@ -1990,9 +1988,9 @@ routes.post("/api/admin/lessons", requireApiRole("admin"), async (req, res, next
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.patch("/api/admin/lessons/:id", requireApiRole("admin"), async (req, res, next) => {
+app.patch("/api/admin/lessons/:id", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const id = normalizeLessonId(req.params.id);
     if (!id) return res.status(400).json({ error: "INVALID_LESSON" });
@@ -2032,22 +2030,22 @@ routes.patch("/api/admin/lessons/:id", requireApiRole("admin"), async (req, res,
   } catch (error) {
     next(error);
   }
-});
+}));
 
 // Protect direct .html access too, not only friendly routes.
-routes.get("/teacher-payments", requirePageAuth("teacher"), (_req, res) => {
+app.get("/teacher-payments", requirePageAuth("teacher"), (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.sendFile(path.join(__dirname, "public", "teacher-payments.html"));
 });
-routes.get("/dashboard.html", requirePageAuth("teacher", "student"), (_req, res) => {
+app.get("/dashboard.html", requirePageAuth("teacher", "student"), (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.sendFile(path.join(__dirname, "public", "dashboard.html"));
 });
-routes.get("/teacher.html", requirePageAuth("teacher"), (req, res) => {
+app.get("/teacher.html", requirePageAuth("teacher"), (req, res) => {
   res.setHeader("Set-Cookie", clearGuestCookie({ secure: requestIsSecure(req) }));
   res.sendFile(path.join(__dirname, "public", "teacher.html"));
 });
-routes.get("/connections.html", requirePageAuth("admin"), (_req, res) =>
+app.get("/connections.html", requirePageAuth("admin"), (_req, res) =>
   res.sendFile(path.join(__dirname, "public", "connections.html"))
 );
 function adventureStartingLevel(attempts) {
@@ -2072,15 +2070,15 @@ function adventureProgress(row,startLevel) {
     completed:Array.isArray(row?.completed)?row.completed.filter(i=>Number.isInteger(i)&&i>=0&&i<100):[],
     startLevel};
 }
-routes.get("/api/math/adventure", requireApiRole("student"), async (req,res,next)=>{
+app.get("/api/math/adventure", requireApiRole("student"), trackHttp(async (req,res,next)=>{
   try{
     if(req.user.role!=="student")return res.status(403).json({error:"FORBIDDEN"});
     const startLevel=await adventureAssessment(req.user._id);
     const row=await db.collection(collectionName("math_adventure_progress")).findOne({studentId:req.user._id});
     res.json({userId:String(req.user._id),progress:adventureProgress(row,startLevel),assessmentRequired:startLevel===null});
   }catch(error){next(error);}
-});
-routes.post("/api/math/adventure", requireApiRole("student"), async (req,res,next)=>{
+}));
+app.post("/api/math/adventure", requireApiRole("student"), trackHttp(async (req,res,next)=>{
   try{
     if(req.user.role!=="student")return res.status(403).json({error:"FORBIDDEN"});
     if(req.body?.userId!==String(req.user._id))return res.status(409).json({error:"ACCOUNT_MISMATCH"});
@@ -2101,27 +2099,27 @@ routes.post("/api/math/adventure", requireApiRole("student"), async (req,res,nex
     await collection.updateOne({studentId:req.user._id},{$set:{unlocked:nextUnlocked,stars,completed:nextCompleted,updatedAt:new Date()}},{upsert:true});
     res.json({userId:String(req.user._id),progress:{unlocked:nextUnlocked,stars,completed:nextCompleted,startLevel},passed});
   }catch(error){next(error);}
-});
-routes.get("/api/math/skill-map", requireApiRole("student"), async (req,res,next)=>{
+}));
+app.get("/api/math/skill-map", requireApiRole("student"), trackHttp(async (req,res,next)=>{
  try{
   if(req.user.role!=="student")return res.status(403).json({error:"FORBIDDEN"});
   const attempts=await mathAttempts.find({studentId:req.user._id},{projection:{_id:0}}).sort({createdAt:-1}).limit(30).toArray();
   res.json({skills:summarizeSkills(attempts),reviewOrigins:mistakes(attempts,ADAPTIVE_QUESTIONS)});
  }catch(error){next(error);}
-});
-routes.get("/api/math/adaptive", requireApiRole("student"), async (req,res,next)=>{
+}));
+app.get("/api/math/adaptive", requireApiRole("student"), trackHttp(async (req,res,next)=>{
   try{
     if(req.user.role!=="student")return res.status(403).json({error:"FORBIDDEN"});
     const attempts=await mathAttempts.find({studentId:req.user._id},{projection:{_id:0}}).sort({createdAt:-1}).limit(20).toArray();
     res.json(req.query.review==="1"?buildReviewSession(attempts):buildSession(attempts));
   }catch(error){next(error);}
-});
+}));
 function diagnosticPayload(session){
   const question=diagnosticV2.nextQuestion(session);
   return {...diagnosticV2.progress(session),question:question?diagnosticV2.publicQuestion(question):null,
     finished:session.finished,result:session.finished?diagnosticV2.result(session):null};
 }
-routes.get("/api/math/diagnostic-v2", requireApiRole("student"), async (req,res,next)=>{
+app.get("/api/math/diagnostic-v2", requireApiRole("student"), trackHttp(async (req,res,next)=>{
  try{
   const col=db.collection(collectionName("math_diagnostic_v2"));
   // Pin even an unanswered attempt to its engine version before showing a question.
@@ -2130,8 +2128,8 @@ routes.get("/api/math/diagnostic-v2", requireApiRole("student"), async (req,res,
   const row=await col.findOne({studentId:req.user._id});
   res.json(diagnosticPayload(row.session));
  }catch(error){next(error);}
-});
-routes.post("/api/math/diagnostic-v2/answer",requireApiRole("student"),async(req,res,next)=>{
+}));
+app.post("/api/math/diagnostic-v2/answer",requireApiRole("student"),trackHttp(async (req,res,next)=>{
  try{
   if(typeof req.body?.id!=="string"||!(req.body?.value===null||["string","number"].includes(typeof req.body?.value))||String(req.body.value).length>50)return res.status(400).json({error:"INVALID_ANSWER"});
   const col=db.collection(collectionName("math_diagnostic_v2"));const row=await col.findOne({studentId:req.user._id});const session=row?.session||diagnosticV2.createSession();
@@ -2143,8 +2141,8 @@ routes.post("/api/math/diagnostic-v2/answer",requireApiRole("student"),async(req
   if(!write.modifiedCount&&!write.upsertedCount)return res.status(409).json({error:"CONCURRENT_ANSWER"});
   res.json({correct:updated.answers.at(-1).correct,...diagnosticPayload(updated)});
  }catch(error){next(error)}
-});
-routes.post("/api/math/diagnostic-v2/restart",requireApiRole("student"),async(req,res,next)=>{
+}));
+app.post("/api/math/diagnostic-v2/restart",requireApiRole("student"),trackHttp(async (req,res,next)=>{
  try{
   const col=db.collection(collectionName("math_diagnostic_v2"));
   const current=await col.findOne({studentId:req.user._id});
@@ -2158,15 +2156,15 @@ routes.post("/api/math/diagnostic-v2/restart",requireApiRole("student"),async(re
   await col.updateOne({studentId:req.user._id},{$set:{session:diagnosticV2.createSession(),updatedAt:new Date()},$setOnInsert:{createdAt:new Date()}},{upsert:true});
   res.json({ok:true});
  }catch(error){next(error)}
-});
-routes.get("/api/math/progress", requireApiRole("student"), async (req,res,next)=>{
+}));
+app.get("/api/math/progress", requireApiRole("student"), trackHttp(async (req,res,next)=>{
   try {
     if(req.user.role!=="student")return res.status(403).json({error:"FORBIDDEN"});
     const attempts=await mathAttempts.find({studentId:req.user._id},{projection:{_id:0,studentId:0}}).sort({createdAt:-1}).limit(30).toArray();
     res.json({attempts});
   } catch(error){next(error);}
-});
-routes.post("/api/math/attempts", requireApiRole("student"), async (req,res,next)=>{
+}));
+app.post("/api/math/attempts", requireApiRole("student"), trackHttp(async (req,res,next)=>{
   try {
     if(req.user.role!=="student")return res.status(403).json({error:"FORBIDDEN"});
     const attempt=validateAttempt(req.body);
@@ -2175,38 +2173,38 @@ routes.post("/api/math/attempts", requireApiRole("student"), async (req,res,next
     await mathAttempts.insertOne(row);
     res.status(201).json({attempt:{mode:row.mode,answers:row.answers,scores:row.scores,correct:row.correct,total:row.total,createdAt:row.createdAt}});
   }catch(error){next(error);}
-});
-routes.get("/math", requirePageAuth("student"), (_req,res)=>{res.setHeader("Cache-Control","no-store");res.sendFile(path.join(__dirname,"public","math-hub.html"));});
-routes.get("/math-adventure", requirePageAuth("student"), (_req,res)=>{
+}));
+app.get("/math", requirePageAuth("student"), (_req,res)=>{res.setHeader("Cache-Control","no-store");res.sendFile(path.join(__dirname,"public","math-hub.html"));});
+app.get("/math-adventure", requirePageAuth("student"), (_req,res)=>{
   res.sendFile(path.join(__dirname,"public","math-adventure.html"));
 });
-routes.get("/number-lab", requirePageAuth("student"), (_req, res) => {
+app.get("/number-lab", requirePageAuth("student"), (_req, res) => {
   res.sendFile(path.join(__dirname, "public", "number-lab.html"));
 });
-routes.get("/fraction-builder", requirePageAuth("student"), (_req, res) => {
+app.get("/fraction-builder", requirePageAuth("student"), (_req, res) => {
   res.sendFile(path.join(__dirname, "public", "fraction-builder.html"));
 });
-routes.get("/math-academy", requirePageAuth("student"), (_req, res) => {
+app.get("/math-academy", requirePageAuth("student"), (_req, res) => {
   res.sendFile(path.join(__dirname, "public", "math-academy.html"));
 });
-routes.get("/student.html", requirePageAuth("student"), (_req, res) =>
+app.get("/student.html", requirePageAuth("student"), (_req, res) =>
   res.sendFile(path.join(__dirname, "public", "student.html"))
 );
-routes.get("/monitor.html", requirePageAuth("admin"), (_req, res) =>
+app.get("/monitor.html", requirePageAuth("admin"), (_req, res) =>
   res.sendFile(path.join(__dirname, "public", "monitor.html"))
 );
-routes.get("/performance.html", requirePageAuth("admin"), (_req, res) =>
+app.get("/performance.html", requirePageAuth("admin"), (_req, res) =>
   res.sendFile(path.join(__dirname, "public", "performance.html"))
 );
 
 app.use("/vendor/pdfjs", express.static(path.join(__dirname, "node_modules", "pdfjs-dist")));
 app.use(express.static(path.join(__dirname, "public"), { index: false }));
 
-routes.get("/", (req, res) => {
+app.get("/", (req, res) => {
   if (req.user && !req.user.guest) return res.redirect(homeForRole(req.user.role));
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
-routes.get(["/join/:token", "/connect/:token"], async (req, res, next) => {
+app.get(["/join/:token", "/connect/:token"], trackHttp(async (req, res, next) => {
   try {
     const token = normalizeInviteToken(req.params.token);
     const lesson = token
@@ -2250,12 +2248,12 @@ routes.get(["/join/:token", "/connect/:token"], async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
-routes.get("/register", (req, res) => {
+}));
+app.get("/register", (req, res) => {
   if (req.user && !req.user.guest) return res.redirect("/cabinet");
   res.sendFile(path.join(__dirname, "public", "register.html"));
 });
-routes.get("/register/profile", async (req, res, next) => {
+app.get("/register/profile", trackHttp(async (req, res, next) => {
   try {
     const user = await registrationUserFromRequest(req);
     if (!user) return res.redirect("/register");
@@ -2265,31 +2263,31 @@ routes.get("/register/profile", async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-});
-routes.get("/registration-pending", (_req, res) =>
+}));
+app.get("/registration-pending", (_req, res) =>
   res.sendFile(path.join(__dirname, "public", "registration-pending.html"))
 );
-routes.get("/cabinet", requirePageAuth("teacher", "student"), (_req, res) => {
+app.get("/cabinet", requirePageAuth("teacher", "student"), (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.sendFile(path.join(__dirname, "public", "dashboard.html"));
 });
-routes.get("/teacher", requirePageAuth("teacher"), (req, res) => {
+app.get("/teacher", requirePageAuth("teacher"), (req, res) => {
   res.setHeader("Set-Cookie", clearGuestCookie({ secure: requestIsSecure(req) }));
   res.sendFile(path.join(__dirname, "public", "teacher.html"));
 });
-routes.get("/connections", requirePageAuth("admin"), (_req, res) =>
+app.get("/connections", requirePageAuth("admin"), (_req, res) =>
   res.sendFile(path.join(__dirname, "public", "connections.html"))
 );
-routes.get("/connection", requirePageAuth("student"), (_req, res) =>
+app.get("/connection", requirePageAuth("student"), (_req, res) =>
   res.sendFile(path.join(__dirname, "public", "connections.html"))
 );
-routes.get("/student", requirePageAuth("student"), (_req, res) =>
+app.get("/student", requirePageAuth("student"), (_req, res) =>
   res.sendFile(path.join(__dirname, "public", "student.html"))
 );
-routes.get("/monitor", requirePageAuth("admin"), (_req, res) =>
+app.get("/monitor", requirePageAuth("admin"), (_req, res) =>
   res.sendFile(path.join(__dirname, "public", "monitor.html"))
 );
-routes.get("/performance", requirePageAuth("admin"), (_req, res) =>
+app.get("/performance", requirePageAuth("admin"), (_req, res) =>
   res.sendFile(path.join(__dirname, "public", "performance.html"))
 );
 
@@ -2318,7 +2316,7 @@ async function currentDocumentIdForLesson(lessonId) {
   return current?.fileId ? String(current.fileId) : null;
 }
 
-routes.get("/api/document", requireApiRole("teacher", "student"), requireLessonAccess, async (req, res, next) => {
+app.get("/api/document", requireApiRole("teacher", "student"), requireLessonAccess, trackHttp(async (req, res, next) => {
   try {
     const current = await getCurrentDocument(req.lessonId);
     if (!current) return res.status(404).json({ error: "NO_DOCUMENT" });
@@ -2330,9 +2328,9 @@ routes.get("/api/document", requireApiRole("teacher", "student"), requireLessonA
   } catch (err) {
     next(err);
   }
-});
+}));
 
-routes.get("/api/document/file", requireApiRole("teacher", "student"), requireLessonAccess, async (req, res, next) => {
+app.get("/api/document/file", requireApiRole("teacher", "student"), requireLessonAccess, trackHttp(async (req, res, next) => {
   try {
     const current = await getCurrentDocument(req.lessonId);
     if (!current) return res.status(404).end();
@@ -2381,9 +2379,9 @@ routes.get("/api/document/file", requireApiRole("teacher", "student"), requireLe
   } catch (err) {
     next(err);
   }
-});
+}));
 
-routes.post("/api/document", requireApiRole("teacher"), requireLessonAccess, upload.single("pdf"), async (req, res, next) => {
+app.post("/api/document", requireApiRole("teacher"), requireLessonAccess, upload.single("pdf"), trackHttp(async (req, res, next) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: "PDF_REQUIRED" });
@@ -2464,7 +2462,7 @@ routes.post("/api/document", requireApiRole("teacher"), requireLessonAccess, upl
   } catch (err) {
     next(err);
   }
-});
+}));
 
 
 function finiteMetric(value, max = 60000) {
@@ -2488,7 +2486,7 @@ function metricSummary(rows, key) {
   };
 }
 
-routes.post("/api/performance", requireApiRole("teacher", "student"), async (req, res) => {
+app.post("/api/performance", requireApiRole("teacher", "student"), trackHttp(async (req, res) => {
   try {
     const body = req.body || {};
     const role = req.user.role === "admin"
@@ -2541,9 +2539,9 @@ routes.post("/api/performance", requireApiRole("teacher", "student"), async (req
     console.error("Performance log write failed:", err);
     res.status(202).json({ ok: false });
   }
-});
+}));
 
-routes.get("/api/performance", requireApiRole("admin"), async (req, res, next) => {
+app.get("/api/performance", requireApiRole("admin"), trackHttp(async (req, res, next) => {
   try {
     const hours = Math.min(24 * 30, Math.max(1, Number(req.query.hours) || 24));
     const limit = Math.min(1000, Math.max(1, Number(req.query.limit) || 500));
@@ -2593,10 +2591,10 @@ routes.get("/api/performance", requireApiRole("admin"), async (req, res, next) =
   } catch (err) {
     next(err);
   }
-});
+}));
 
 
-routes.get("/api/webrtc/config", requireApiRole("teacher", "student"), requireLessonAccess, async (req, res) => {
+app.get("/api/webrtc/config", requireApiRole("teacher", "student"), requireLessonAccess, trackHttp(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
     const cloudflareIceServers = await cloudflareTurnIceServers();
@@ -2618,7 +2616,7 @@ routes.get("/api/webrtc/config", requireApiRole("teacher", "student"), requireLe
     source: "static-fallback",
     iceTransportPolicy: "all",
   });
-});
+}));
 
 
 function notebookOwnerId(user) {
@@ -2647,7 +2645,7 @@ async function notebookStateFor(user, lessonId) {
   return notebooks.findOne({ _id: row._id });
 }
 
-routes.get("/api/notebook", requireApiRole("teacher", "student"), requireLessonAccess, async (req, res, next) => {
+app.get("/api/notebook", requireApiRole("teacher", "student"), requireLessonAccess, trackHttp(async (req, res, next) => {
   try {
     const state = await notebookStateFor(req.user, req.lessonId);
     res.setHeader("Cache-Control", "no-store");
@@ -2655,9 +2653,9 @@ routes.get("/api/notebook", requireApiRole("teacher", "student"), requireLessonA
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/notebook/pages", requireApiRole("teacher", "student"), requireLessonAccess, async (req, res, next) => {
+app.post("/api/notebook/pages", requireApiRole("teacher", "student"), requireLessonAccess, trackHttp(async (req, res, next) => {
   try {
     const userId = notebookOwnerId(req.user);
     const current = await notebookStateFor(req.user, req.lessonId);
@@ -2670,9 +2668,9 @@ routes.post("/api/notebook/pages", requireApiRole("teacher", "student"), require
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.get("/api/notebook/:page", requireApiRole("teacher", "student"), requireLessonAccess, async (req, res, next) => {
+app.get("/api/notebook/:page", requireApiRole("teacher", "student"), requireLessonAccess, trackHttp(async (req, res, next) => {
   try {
     const page = Number(req.params.page);
     if (!Number.isInteger(page) || page < 1) {
@@ -2704,9 +2702,9 @@ routes.get("/api/notebook/:page", requireApiRole("teacher", "student"), requireL
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/notebook/strokes", requireApiRole("teacher", "student"), requireLessonAccess, async (req, res, next) => {
+app.post("/api/notebook/strokes", requireApiRole("teacher", "student"), requireLessonAccess, trackHttp(async (req, res, next) => {
   try {
     const stroke = req.body || {};
     if (!isValidStroke(stroke)) {
@@ -2740,9 +2738,9 @@ routes.post("/api/notebook/strokes", requireApiRole("teacher", "student"), requi
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/notebook/text", requireApiRole("teacher"), requireLessonAccess, async (req, res, next) => {
+app.post("/api/notebook/text", requireApiRole("teacher"), requireLessonAccess, trackHttp(async (req, res, next) => {
   try {
     if (req.user.guest) return res.status(403).json({ error: "TEACHER_ONLY" });
     const item = req.body || {};
@@ -2787,9 +2785,9 @@ routes.post("/api/notebook/text", requireApiRole("teacher"), requireLessonAccess
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/notebook/erase", requireApiRole("teacher", "student"), requireLessonAccess, async (req, res, next) => {
+app.post("/api/notebook/erase", requireApiRole("teacher", "student"), requireLessonAccess, trackHttp(async (req, res, next) => {
   try {
     const erase = req.body || {};
     if (!isValidErasePath(erase)) {
@@ -2830,9 +2828,9 @@ routes.post("/api/notebook/erase", requireApiRole("teacher", "student"), require
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.post("/api/notebook/undo", requireApiRole("teacher", "student"), requireLessonAccess, async (req, res, next) => {
+app.post("/api/notebook/undo", requireApiRole("teacher", "student"), requireLessonAccess, trackHttp(async (req, res, next) => {
   try {
     const page = Number(req.body?.page);
     if (!Number.isInteger(page) || page < 1) {
@@ -2854,9 +2852,9 @@ routes.post("/api/notebook/undo", requireApiRole("teacher", "student"), requireL
   } catch (error) {
     next(error);
   }
-});
+}));
 
-routes.get("/api/annotations/:page", requireApiRole("teacher", "student"), requireLessonAccess, async (req, res, next) => {
+app.get("/api/annotations/:page", requireApiRole("teacher", "student"), requireLessonAccess, trackHttp(async (req, res, next) => {
   try {
     const page = Number(req.params.page);
     if (!Number.isInteger(page) || page < 1) {
@@ -2896,7 +2894,7 @@ routes.get("/api/annotations/:page", requireApiRole("teacher", "student"), requi
   } catch (err) {
     next(err);
   }
-});
+}));
 
 function isValidTextAnnotation(item) {
   if (!item || typeof item.id !== "string") return false;
