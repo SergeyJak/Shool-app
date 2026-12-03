@@ -2931,19 +2931,19 @@ function erasePathHitsBox(erase, box) {
 io.use(async (socket, next) => {
   try {
     await databaseIdle.run(async () => {
-    const lessonId = normalizeLessonId(socket.handshake.auth?.lessonId);
-    const user = await userFromCookieHeader(socket.handshake.headers.cookie, lessonId);
-    if (!user) return next(new Error("AUTH_REQUIRED"));
+      const lessonId = normalizeLessonId(socket.handshake.auth?.lessonId);
+      const user = await userFromCookieHeader(socket.handshake.headers.cookie, lessonId);
+      if (!user) return next(new Error("AUTH_REQUIRED"));
 
 
-    if (!lessonId) return next(new Error("LESSON_REQUIRED"));
-    const lesson = await lessonForUser(user, lessonId);
-    if (!lesson) return next(new Error("LESSON_FORBIDDEN"));
+      if (!lessonId) return next(new Error("LESSON_REQUIRED"));
+      const lesson = await lessonForUser(user, lessonId);
+      if (!lesson) return next(new Error("LESSON_FORBIDDEN"));
 
-    socket.data.user = user;
-    socket.data.lessonId = lessonId;
-    socket.data.lesson = lesson;
-    next();
+      socket.data.user = user;
+      socket.data.lessonId = lessonId;
+      socket.data.lesson = lesson;
+      next();
     });
   } catch (error) {
     next(error);
@@ -3787,6 +3787,8 @@ io.on("connection", (socket) => {
 });
 
 app.use((err, _req, res, _next) => {
+  if (res.destroyed) return;
+  if (res.headersSent) return _next(err);
   if (err instanceof LedgerError) return res.status(err.status).json(err.body);
   console.error(err);
 
